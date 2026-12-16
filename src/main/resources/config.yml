@@ -1,0 +1,28 @@
+# FIRESTAR KLANY PLUS
+male-litery: true            # nazwy i tytuly menu czcionka ᴛᴀᴋᴀ
+strefa-czasowa: "Europe/Warsaw"
+
+skarbiec:
+  item-id: "smoczy_odlamek"  # id eventowki z EventowkiFS (smocze odlamki)
+
+event:
+  kanaly: 10                 # kanaly eventowe 1..N
+
+rekrutacja:
+  czas-godzin: 48            # po ilu godzinach rekrutacja sama sie zamyka
+  max-ranking: 10000
+  max-set: 10
+
+# poziom seta gracza z innego pluginu (placeholder PlaceholderAPI, np. "%setlevel_level%"). Puste = kazdy ma 1
+poziom-seta-placeholder: ""
+
+prestiz:
+  max: 75
+  exp-bazowe: 25             # exp na 2 poziom
+  exp-przyrost: 5            # +tyle za kazdy kolejny poziom
+
+misje:
+  nagrody:                   # % czlonkow ktorzy ukonczyli misje -> exp klanu
+    50: 20
+    75: 50
+    100: 85

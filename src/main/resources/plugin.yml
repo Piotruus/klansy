@@ -1,0 +1,16 @@
+name: FirestarKlanyPlus
+version: 1.0.0
+main: pl.firestar.klanyplus.Plus
+api-version: '1.21'
+authors: [FIRESTAR.PL]
+description: Rozbudowane menu klanow (skarbiec, prestiz, misje, bonusy, uprawnienia, rekrutacja, event)
+depend: [FirestarKlany, EventowkiFS]
+softdepend: [PlaceholderAPI]
+commands:
+  klanplus:
+    description: Administracja FirestarKlanyPlus
+    usage: /klanplus <reload|resetevent|coins>
+permissions:
+  firestarklanyplus.admin:
+    description: Dostep do /klanplus
+    default: op
