@@ -14,6 +14,13 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockDropItemEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
+import org.bukkit.entity.Item;
+import org.bukkit.entity.Projectile;
+import org.bukkit.configuration.file.FileConfiguration;
+import java.lang.reflect.Field;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.ClickType;
@@ -51,19 +58,29 @@ public class Plus extends JavaPlugin implements Listener {
     static final String FROM = "abcdefghijklmnopqrstuvwxyz";
     static final String TO = "\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\u01eb\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21x\u028f\u1d22";
 
-    enum T { MAIN, MEMBERS, LOGS, RECR, RECRLIST, PRESTIGE, BONUS, PERMS }
+    enum T { MAIN, MEMBERS, LOGS, RECR, RECRLIST, PRESTIGE, BONUS, PERMS, PERM1 }
+
+    enum R {
+        LIDER("LIDER", "&6&l"), ZASTEPCA("ZASTĘPCA", "&c&l"), WETERAN("WETERAN", "&d&l"),
+        CZLONEK("CZŁONEK", "&7&l"), REKRUT("REKRUT", "&f&l");
+        final String nazwa, kolor;
+        R(String n, String k) { nazwa = n; kolor = k; }
+    }
 
     enum Perm {
-        ZAPRASZANIE("Zapraszanie graczy", Material.PAPER),
-        WYRZUCANIE("Wyrzucanie graczy", Material.IRON_BOOTS),
+        ZAPRASZANIE("Zapraszanie graczy", Material.LIME_DYE),
+        SOJUSZE("Zarządzanie sojuszami", Material.BRAIN_CORAL),
         REKRUTACJA("Zarządzanie rekrutacją", Material.OAK_SIGN),
-        WYPLATA("Wypłata ze skarbca", Material.GOLD_INGOT),
-        WYMIANA("Wymiana odłamków na EXP", Material.PRISMARINE_SHARD),
-        BONUSY("Kupowanie bonusów", Material.LIME_DYE),
-        EVENT("Zapis na event", Material.ENDER_EYE);
+        PVP("Zmiana PvP w klanie", Material.TARGET),
+        WYPLATA("Wypłata ze skarbca", Material.SADDLE),
+        WYRZUCANIE("Wyrzucanie graczy", Material.DIAMOND_SWORD),
+        BONUSY("Kupowanie bonusów", Material.COMMAND_BLOCK_MINECART),
+        EVENT("Zapis na event", Material.REDSTONE),
+        WYMIANA("Wymiana odłamków na EXP", Material.PRISMARINE_SHARD);
         final String nazwa; final Material ikona;
         Perm(String n, Material m) { nazwa = n; ikona = m; }
     }
+    static final int[] PERM_SLOTS = {10, 11, 12, 13, 14, 15, 16, 19, 20};
 
     enum Misja {
         ZABIJAJ_GRACZY("Zabijaj graczy", 3),
@@ -73,16 +90,46 @@ public class Plus extends JavaPlugin implements Listener {
         Misja(String n, int c) { nazwa = n; cel = c; }
     }
 
-    // id, nazwa, material, efekt, poziom(0=I), koszt monet, godzin
-    record Bonus(String id, String nazwa, Material mat, String efekt, int amp, int koszt, int godzin) {}
+    // poziomy: lv = od ktorego prestizu, disp = tekst w lore, val = wartosc liczbowa
+    record Bonus(String id, String name, Material mat, boolean perk, int[] lv, String[] disp, double[] val, int cost, int hours) {}
+
+    static String[] perkDisp(String[] a, String ca, String[] b, String cb, String[] c, String cc, String na, String nb, String nc) {
+        String[] out = new String[a.length];
+        for (int i = 0; i < a.length; i++)
+            out[i] = ca + na + " +" + a[i] + "%&f|" + cb + nb + " +" + b[i] + "%&f|" + cc + nc + " +" + c[i] + "%";
+        return out;
+    }
+
     static final List<Bonus> BONUSY = List.of(
-            new Bonus("szybkosc", "Szybkość I", Material.SUGAR, "speed", 0, 1, 24),
-            new Bonus("pospiech", "Pośpiech I", Material.GOLDEN_PICKAXE, "haste", 0, 1, 24),
-            new Bonus("ogien", "Odporność na ogień", Material.MAGMA_CREAM, "fire_resistance", 0, 1, 24)
+            new Bonus("dropu", "&e&lBonus Dropu", Material.GOLDEN_PICKAXE, false,
+                    new int[]{1, 10, 20, 30, 40, 50, 60, 71},
+                    new String[]{"&ex1.1", "&ex1.15", "&ex1.2", "&ex1.25", "&ex1.3", "&ex1.35", "&ex1.4", "&ex1.5"},
+                    new double[]{1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.5}, 40, 24),
+            new Bonus("kokos", "&e&lSzansa na efekty kokosa po zjedzeniu refila", Material.GOLDEN_APPLE, false,
+                    new int[]{3, 18, 33, 53, 73},
+                    new String[]{"&e2.0%", "&e4.0%", "&e6.0%", "&e8.0%", "&e10.0%"},
+                    new double[]{2, 4, 6, 8, 10}, 60, 48),
+            new Bonus("smoki", "&c&lDrop Smoczych Odłamków po zabójstwie", Material.DIAMOND_SWORD, false,
+                    new int[]{2, 12, 24, 36, 48, 60, 72},
+                    new String[]{"&ex1.1", "&ex1.15", "&ex1.2", "&ex1.25", "&ex1.3", "&ex1.4", "&ex1.5"},
+                    new double[]{1.1, 1.15, 1.2, 1.25, 1.3, 1.4, 1.5}, 40, 24),
+            new Bonus("hart", "&6&lHart Wojownika", Material.NETHERITE_CHESTPLATE, true,
+                    new int[]{4, 7, 11, 16, 26, 46, 74},
+                    perkDisp(new String[]{"2", "3", "4", "5", "6", "7", "8"}, "&c",
+                            new String[]{"2", "3", "4", "5", "6", "7", "8"}, "&b",
+                            new String[]{"1", "1,5", "2", "2,5", "3", "3,5", "4"}, "&d", "Siła", "Odporność", "Magia"),
+                    new double[]{2, 3, 4, 5, 6, 7, 8}, 80, 48),
+            new Bonus("mistyk", "&d&lInstynkt Mistyka", Material.ENCHANTED_BOOK, true,
+                    new int[]{5, 8, 12, 17, 27, 47, 75},
+                    perkDisp(new String[]{"2", "3", "4", "5", "6", "7", "8"}, "&6",
+                            new String[]{"2", "3", "4", "5", "6", "7", "8"}, "&a",
+                            new String[]{"1", "1,5", "2", "2,5", "3", "3,5", "4"}, "&d", "Zręczność", "Inteligencja", "Magia"),
+                    new double[]{2, 3, 4, 5, 6, 7, 8}, 80, 48)
     );
+    static final int[] BONUS_SLOTS = {20, 21, 22, 23, 24};
 
     static class H implements InventoryHolder {
-        final T t; final String tag; Inventory inv;
+        final T t; final String tag; Inventory inv; String extra;
         final Map<Integer, UUID> slotUuid = new HashMap<>();
         final Map<Integer, String> slotTag = new HashMap<>();
         H(T t, String tag) { this.t = t; this.tag = tag; }
@@ -98,6 +145,7 @@ public class Plus extends JavaPlugin implements Listener {
     ZoneId zone;
     final Map<UUID, Integer> sortuj = new HashMap<>();
     final Map<UUID, Set<UUID>> zabici = new HashMap<>();
+    final Random rnd = new Random();
 
     KlanManager m() { return fk.manager(); }
 
@@ -112,7 +160,6 @@ public class Plus extends JavaPlugin implements Listener {
         d = YamlConfiguration.loadConfiguration(df);
         Bukkit.getPluginManager().registerEvents(this, this);
         if (!d.contains("mission.type")) startMisja();
-        // co 30s: rollover misji, wygasanie rekrutacji, zapis
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             long now = System.currentTimeMillis();
             if (now >= d.getLong("mission.end", 0)) { koniecMisji(); startMisja(); }
@@ -124,8 +171,6 @@ public class Plus extends JavaPlugin implements Listener {
             }
             if (dirty) zapisz();
         }, 600L, 600L);
-        // co 5s: bonusy klanowe
-        Bukkit.getScheduler().runTaskTimer(this, this::efekty, 100L, 100L);
         getLogger().info("FirestarKlanyPlus wlaczony.");
     }
 
@@ -184,7 +229,7 @@ public class Plus extends JavaPlugin implements Listener {
         }
     }
 
-    Inventory nowe(Player p, T t, String tag, int size, String title) {
+    Inventory nowe(T t, String tag, int size, String title) {
         H h = new H(t, tag);
         Inventory inv = Bukkit.createInventory(h, size, c(sc(title)));
         h.inv = inv;
@@ -221,11 +266,35 @@ public class Plus extends JavaPlugin implements Listener {
         set(p(k, "level"), lvl); set(p(k, "exp"), e);
     }
 
-    boolean can(Klan k, UUID u, Perm pm) {
-        if (k.czyWlasciciel(u)) return true;
-        String r = k.czyZastepca(u) ? "deputy" : "member";
-        return d.getBoolean(p(k, "perms." + r + "." + pm.name()), k.czyZastepca(u));
+    // ----- role i uprawnienia -----
+    R rola(Klan k, UUID u) {
+        if (k.czyWlasciciel(u)) return R.LIDER;
+        if (k.czyZastepca(u)) return R.ZASTEPCA;
+        try { return R.valueOf(d.getString(p(k, "roles." + u), "CZLONEK")); } catch (Exception e) { return R.CZLONEK; }
     }
+
+    void setRola(Klan k, UUID u, R r) {
+        if (r == R.ZASTEPCA) k.zastepcy().add(u); else k.zastepcy().remove(u);
+        set(p(k, "roles." + u), (r == R.WETERAN || r == R.REKRUT) ? r.name() : null);
+        m().oznacz();
+    }
+
+    boolean domyslnie(R r, Perm pm) {
+        return switch (r) {
+            case LIDER, ZASTEPCA -> true;
+            case WETERAN -> pm == Perm.ZAPRASZANIE;
+            default -> false;
+        };
+    }
+
+    boolean ma(Klan k, R r, Perm pm) {
+        if (r == R.LIDER) return true;
+        return d.getBoolean(p(k, "perms." + r.name() + "." + pm.name()), domyslnie(r, pm));
+    }
+
+    boolean can(Klan k, UUID u, Perm pm) { return ma(k, rola(k, u), pm); }
+
+    boolean pvpWlaczone(Klan k) { return d.getBoolean(p(k, "pvp"), false); }
 
     String shardId() { return getConfig().getString("skarbiec.item-id", "smoczy_odlamek"); }
 
@@ -233,17 +302,45 @@ public class Plus extends JavaPlugin implements Listener {
         String ph = getConfig().getString("poziom-seta-placeholder", "");
         if (ph == null || ph.isEmpty()) return 1;
         try {
-            Class<?> c = Class.forName("me.clip.placeholderapi.PlaceholderAPI");
-            String out = (String) c.getMethod("setPlaceholders", OfflinePlayer.class, String.class).invoke(null, pl, ph);
+            Class<?> cl = Class.forName("me.clip.placeholderapi.PlaceholderAPI");
+            String out = (String) cl.getMethod("setPlaceholders", OfflinePlayer.class, String.class).invoke(null, pl, ph);
             return Integer.parseInt(out.replaceAll("[^0-9]", ""));
         } catch (Throwable t) { return 1; }
     }
 
     void msg(Player p, String s) { Text.send(p, s); }
+    void raw(Player p, String s) { p.sendMessage(c(s)); }
 
     Klan kl(Player p) { return m().klanGracza(p.getUniqueId()); }
 
+    UUID czlonekPoNicku(Klan k, String nick) {
+        for (UUID u : k.czlonkowie()) {
+            String n = Bukkit.getOfflinePlayer(u).getName();
+            if (n != null && n.equalsIgnoreCase(nick)) return u;
+        }
+        return null;
+    }
+
     // ================= KOMENDY /klan =================
+    void pomocBrakKlanu(Player p) {
+        raw(p, "&6★ &c&lCENTRUM POMOCY KLANOM &6★");
+        raw(p, "&7» &6/klan stworz [nazwa] &6- &7Tworzy klan.");
+        raw(p, "&7» &6/klan dolacz [nazwa] &6- &7Dołącza do klanu.");
+        raw(p, "&7» &6/klan info [nazwa] &6- &7Informacje o klanie.");
+        raw(p, "&7» &6/klan rekrutacja &6- &7Otwiera listę rekrutacji klanów.");
+    }
+
+    void pomocKlan(Player p) {
+        raw(p, "&a✈ &a&lZARZĄDZANIE KLANEM");
+        raw(p, "&7» &a/klan zapros [nick] &a- &7Zaprasza gracza do klanu.");
+        raw(p, "&7» &a/klan wyrzuc [nick] &a- &7Wyrzuca gracza z klanu.");
+        raw(p, "&7» &a/klan sojusz [nazwa] &a- &7Zawiera lub zrywa sojusz.");
+        raw(p, "&7» &a/klan pvp &a- &7Zmienia pvp w klanie.");
+        raw(p, "&7» &a/klan ustawlidera [nick] &a- &7Zmienia lidera klanu.");
+        raw(p, "&7» &a/klan zmiennazwe [nazwa] &a- &7Zmienia nazwę klanu.");
+        raw(p, "&7» &a/klan usun &a- &7Usuwa klan.");
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onCmd(PlayerCommandPreprocessEvent e) {
         String[] a = e.getMessage().trim().split("\\s+");
@@ -251,12 +348,126 @@ public class Plus extends JavaPlugin implements Listener {
         if (!(base.equals("/klan") || base.equals("/klany") || base.equals("/clan"))) return;
         Player p = e.getPlayer();
         String sub = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
+        Klan k = kl(p);
         switch (sub) {
-            case "", "panel", "menu" -> { e.setCancelled(true); Klan k = kl(p); if (k == null) msg(p, "&cNie należysz do żadnego klanu."); else main(p, k); }
+            case "", "panel", "menu" -> {
+                e.setCancelled(true);
+                if (k == null) pomocBrakKlanu(p); else { pomocKlan(p); main(p, k); }
+            }
             case "wplac" -> { e.setCancelled(true); wplac(p, a.length > 2 ? a[2] : "all"); }
             case "wyplac" -> { e.setCancelled(true); wyplac(p, a.length > 2 ? a[2] : "1"); }
-            case "rekrutacje" -> { e.setCancelled(true); listaRekrutacji(p); }
+            case "rekrutacje", "rekrutacja" -> { e.setCancelled(true); listaRekrutacji(p); }
+            case "zapros" -> { e.setCancelled(true); zapros(p, a); }
+            case "wyrzuc" -> { e.setCancelled(true); wyrzuc(p, a); }
+            case "pvp" -> { e.setCancelled(true); pvp(p); }
+            case "ustawlidera" -> { e.setCancelled(true); ustawLidera(p, a); }
+            case "zmiennazwe" -> { e.setCancelled(true); zmienNazwe(p, a); }
+            case "sojusz" -> {
+                if (k != null && !can(k, p.getUniqueId(), Perm.SOJUSZE)) { e.setCancelled(true); msg(p, "&cBrak uprawnień do zarządzania sojuszami."); }
+            }
             default -> { }
+        }
+    }
+
+    void zapros(Player p, String[] a) {
+        Klan k = kl(p);
+        if (k == null) { msg(p, "&cNie należysz do żadnego klanu."); return; }
+        if (!can(k, p.getUniqueId(), Perm.ZAPRASZANIE)) { msg(p, "&cBrak uprawnień do zapraszania graczy."); return; }
+        if (a.length < 3) { msg(p, "&cUżycie: &6/klan zapros [nick]"); return; }
+        Player t = Bukkit.getPlayerExact(a[2]);
+        if (t == null) { msg(p, "&cGracz jest offline."); return; }
+        if (kl(t) != null) { msg(p, "&cTen gracz ma już klan."); return; }
+        if (k.czlonkowie().size() >= m().maxCzlonkow()) { msg(p, "&cKlan jest pełny."); return; }
+        m().zapros(k, t.getUniqueId());
+        m().log(k, p.getName() + " zaprosił " + t.getName());
+        msg(p, "&7Zaproszono gracza &a" + t.getName() + "&7.");
+        msg(t, "&7Zaproszenie do klanu &6" + k.tag() + "&7! Wpisz &6/klan dolacz " + k.tag());
+    }
+
+    void wyrzuc(Player p, String[] a) {
+        Klan k = kl(p);
+        if (k == null) { msg(p, "&cNie należysz do żadnego klanu."); return; }
+        if (!can(k, p.getUniqueId(), Perm.WYRZUCANIE)) { msg(p, "&cBrak uprawnień do wyrzucania graczy."); return; }
+        if (a.length < 3) { msg(p, "&cUżycie: &6/klan wyrzuc [nick]"); return; }
+        UUID u = czlonekPoNicku(k, a[2]);
+        if (u == null) { msg(p, "&cTaki gracz nie jest w Twoim klanie."); return; }
+        if (k.czyWlasciciel(u) || u.equals(p.getUniqueId())) { msg(p, "&cNie możesz wyrzucić tego gracza."); return; }
+        if (k.czyZastepca(u) && !k.czyWlasciciel(p.getUniqueId())) { msg(p, "&cTylko lider może wyrzucić zastępcę."); return; }
+        m().wyrzuc(k, u, p.getName());
+    }
+
+    void pvp(Player p) {
+        Klan k = kl(p);
+        if (k == null) { msg(p, "&cNie należysz do żadnego klanu."); return; }
+        if (!can(k, p.getUniqueId(), Perm.PVP)) { msg(p, "&cBrak uprawnień do zmiany PvP."); return; }
+        boolean now = !pvpWlaczone(k);
+        set(p(k, "pvp"), now);
+        m().log(k, p.getName() + (now ? " włączył" : " wyłączył") + " PvP w klanie");
+        m().wyslij(k, "&7PvP w klanie: " + (now ? "&aWŁĄCZONE" : "&cWYŁĄCZONE"));
+    }
+
+    void ustawLidera(Player p, String[] a) {
+        Klan k = kl(p);
+        if (k == null || !k.czyWlasciciel(p.getUniqueId())) { msg(p, "&cTylko lider klanu może to zrobić."); return; }
+        if (a.length < 3) { msg(p, "&cUżycie: &6/klan ustawlidera [nick]"); return; }
+        UUID u = czlonekPoNicku(k, a[2]);
+        if (u == null || u.equals(p.getUniqueId())) { msg(p, "&cTaki gracz nie jest w Twoim klanie."); return; }
+        try {
+            Field f = Klan.class.getDeclaredField("wlasciciel");
+            f.setAccessible(true);
+            f.set(k, u);
+            k.zastepcy().remove(u);
+            k.zastepcy().add(p.getUniqueId());
+            set(p(k, "roles." + u), null);
+            m().oznacz();
+            m().log(k, p.getName() + " przekazał lidera graczowi " + a[2]);
+            m().wyslij(k, "&7Nowym liderem klanu jest &6" + a[2] + "&7.");
+        } catch (Exception ex) {
+            getLogger().warning("ustawlidera: " + ex);
+            msg(p, "&cNie udało się zmienić lidera.");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    void zmienNazwe(Player p, String[] a) {
+        Klan k = kl(p);
+        if (k == null || !k.czyWlasciciel(p.getUniqueId())) { msg(p, "&cTylko lider klanu może zmienić nazwę."); return; }
+        if (a.length < 3) { msg(p, "&cUżycie: &6/klan zmiennazwe [nazwa]"); return; }
+        FileConfiguration fc = fk.getConfig();
+        String nt = a[2].toUpperCase(Locale.ROOT), old = k.tag();
+        if (!nt.matches("[A-Z0-9]+") || nt.length() < fc.getInt("klan.min-tag", 4) || nt.length() > fc.getInt("klan.max-tag", 7)) {
+            msg(p, "&cNazwa musi mieć &f" + fc.getInt("klan.min-tag", 4) + "-" + fc.getInt("klan.max-tag", 7) + " &cznaków (litery i cyfry).");
+            return;
+        }
+        for (String z : fc.getStringList("klan.zablokowane-tagi")) if (z.equalsIgnoreCase(nt)) { msg(p, "&cTa nazwa jest zablokowana."); return; }
+        if (m().klan(nt) != null) { msg(p, "&cKlan o takiej nazwie już istnieje."); return; }
+        try {
+            Field tf = Klan.class.getDeclaredField("tag");
+            tf.setAccessible(true);
+            Field kf = KlanManager.class.getDeclaredField("klany");
+            kf.setAccessible(true);
+            Field gf = KlanManager.class.getDeclaredField("gracze");
+            gf.setAccessible(true);
+            tf.set(k, nt);
+            Map<String, Klan> km = (Map<String, Klan>) kf.get(m());
+            km.remove(old);
+            km.put(nt, k);
+            Map<UUID, String> gm = (Map<UUID, String>) gf.get(m());
+            for (UUID u : k.czlonkowie()) gm.put(u, nt);
+            for (Klan o : m().wszystkie()) if (o != k && o.sojusznicy().remove(old)) o.sojusznicy().add(nt);
+            ConfigurationSection cs = d.getConfigurationSection("clans." + old);
+            if (cs != null) {
+                for (String key : cs.getKeys(true)) if (!cs.isConfigurationSection(key)) d.set("clans." + nt + "." + key, cs.get(key));
+                d.set("clans." + old, null);
+                dirty = true;
+            }
+            m().oznacz();
+            fk.odswiezNametagi();
+            m().log(k, p.getName() + " zmienił nazwę klanu z " + old + " na " + nt);
+            m().wyslij(k, "&7Nazwa klanu zmieniona na &6" + nt + "&7.");
+        } catch (Exception ex) {
+            getLogger().warning("zmiennazwe: " + ex);
+            msg(p, "&cNie udało się zmienić nazwy.");
         }
     }
 
@@ -297,33 +508,37 @@ public class Plus extends JavaPlugin implements Listener {
 
     static int parse(String s) { try { return Integer.parseInt(s); } catch (Exception e) { return -1; } }
 
-    // ================= MENU GLOWNE =================
+    // ================= PANEL (menu glowne) =================
     void main(Player p, Klan k) {
-        Inventory inv = nowe(p, T.MAIN, k.tag(), 27, "Klan " + k.tag());
+        Inventory inv = nowe(T.MAIN, k.tag(), 54, "&cPanel");
         long ch = d.getLong(p(k, "event"), 0);
-        inv.setItem(10, item(Material.ENDER_EYE, "&d&l" + sc("Zapis na event"), "",
+        inv.setItem(13, item(Material.ENDER_EYE, "&d&l" + sc("Zapis na event"), "",
                 ch > 0 ? "&8✕ &7Kanał eventowy klanu: &e#" + ch : "&8✕ &7Kanał eventowy: &cbrak", "",
                 "&eKliknij &f🖱 &eaby wylosować kanał eventowy", "&edla Twojego klanu!"));
-        inv.setItem(11, item(Material.GOLD_BLOCK, "&6&l" + sc("Skarbiec"),
+        inv.setItem(21, item(Material.GOLD_BLOCK, "&6&l" + sc("Skarbiec"),
                 "&8✕ &5&lSMOCZE ODŁAMKI&8: &dx" + shards(k), "",
-                "&8✕ &7Aby wpłacić użyj &e/klan wplac", "&8✕ &7Aby wypłacić użyj &e/klan wyplac"));
-        inv.setItem(12, item(Material.PLAYER_HEAD, "&6&l" + sc("Członkowie"),
-                "&8✕ &7Liczba członków: &f" + k.czlonkowie().size(), "", "&eKliknij &f🖱 &eaby wyświetlić"));
-        inv.setItem(13, item(Material.BOOK, "&6&l" + sc("Logi klanu"), "", "&eKliknij &f🖱 &eaby wyświetlić logi"));
-        inv.setItem(14, item(Material.OAK_SIGN, "&6&l" + sc("Rekrutacja"),
+                "&8✕ &7Aby wpłacić użyj &e/klan wplac"));
+        ItemStack head = item(Material.PLAYER_HEAD, "&6&l" + sc("Członkowie"),
+                "&8✕ &7Liczba członków: &f" + k.czlonkowie().size(), "", "&eKliknij &f🖱 &eaby wyświetlić");
+        head.setAmount(Math.max(1, Math.min(64, k.czlonkowie().size())));
+        inv.setItem(22, head);
+        inv.setItem(24, item(Material.COMMAND_BLOCK_MINECART, "&b&l" + sc("Uprawnienia"), "", "&eKliknij &f🖱 &eaby zarządzać uprawnieniami"));
+        inv.setItem(31, item(Material.BOOK, "&6&l" + sc("Logi klanu"), "", "&eKliknij &f🖱 &eaby wyświetlić logi"));
+        inv.setItem(32, item(Material.NETHER_STAR, "&6&l" + sc("Prestiż klanu"), "", "&eKliknij &f🖱 &eaby wyświetlić"));
+        long w = d.getLong(p(k, "recrExpire"), 0);
+        inv.setItem(40, item(Material.OAK_SIGN, "&6&l" + sc("Rekrutacja"),
                 "&8✕ &7Status: " + (k.rekrutacjaOtwarta() ? "&aOtwarta" : "&cZamknięta"),
-                "&8✕ &7Wygasa: &f" + (k.rekrutacjaOtwarta() && d.getLong(p(k, "recrExpire"), 0) > 0 ? dataTxt(d.getLong(p(k, "recrExpire"))) : "-"),
+                "&8✕ &7Wygasa: &f" + (k.rekrutacjaOtwarta() && w > 0 ? dataTxt(w) : "-"),
                 "", "&eKliknij &f🖱 &eaby zarządzać rekrutacją!"));
-        inv.setItem(15, item(Material.NETHER_STAR, "&6&l" + sc("Prestiż klanu"), "", "&eKliknij &f🖱 &eaby wyświetlić"));
-        inv.setItem(16, item(Material.COMMAND_BLOCK_MINECART, "&b&l" + sc("Uprawnienia"), "", "&eKliknij &f🖱 &eaby zarządzać uprawnieniami"));
         p.openInventory(inv);
     }
 
     // ================= CZLONKOWIE =================
     static final String[] SORT = {"Spędzony czas", "Ranking", "Zabójstwa", "Ostatnio online"};
+    static final R[] DRABINA = {R.REKRUT, R.CZLONEK, R.WETERAN, R.ZASTEPCA};
 
     void members(Player p, Klan k) {
-        Inventory inv = nowe(p, T.MEMBERS, k.tag(), 54, "Członkowie");
+        Inventory inv = nowe(T.MEMBERS, k.tag(), 54, "&cCzłonkowie");
         H h = (H) inv.getHolder();
         int mode = sortuj.getOrDefault(p.getUniqueId(), 0) % SORT.length;
         List<UUID> list = new ArrayList<>(k.czlonkowie());
@@ -343,17 +558,18 @@ public class Plus extends JavaPlugin implements Listener {
             SkullMeta sm = (SkullMeta) it.getItemMeta();
             sm.setOwningPlayer(o);
             String nm = o.getName() == null ? "?" : o.getName();
-            sm.displayName(c((k.czyWlasciciel(u) ? "&c" : k.czyZastepca(u) ? "&6" : "&a") + "&l" + nm));
+            R r = rola(k, u);
+            sm.displayName(c(r.kolor + nm));
             long hrs = o.getStatistic(Statistic.PLAY_ONE_MINUTE) / 20 / 3600;
             List<String> lore = new ArrayList<>(List.of(
-                    "&8✕ &7Rola: " + (k.czyWlasciciel(u) ? "&cWłaściciel" : k.czyZastepca(u) ? "&6Zastępca" : "&aCzłonek"),
+                    "&8✕ &7Rola: " + r.kolor + r.nazwa,
                     "&8✕ &7Status: " + (o.isOnline() ? "&aOnline" : "&cOffline"),
                     "&8✕ &7Ranking: &f" + fk.ranking().punkty(u),
                     "&8✕ &7Zabójstwa: &f" + fk.ranking().stat(u).zabojstwa,
                     "&8✕ &7Spędzony czas: &f" + hrs + "h",
                     "&8✕ &7Ostatnio online: &f" + (o.isOnline() ? "teraz" : o.getLastSeen() > 0 ? dataTxt(o.getLastSeen()) : "-")));
             if (!u.equals(p.getUniqueId()) && !k.czyWlasciciel(u)) {
-                if (k.czyWlasciciel(p.getUniqueId())) lore.add("&eQ: &7" + (k.czyZastepca(u) ? "odbierz zastępcę" : "mianuj zastępcę"));
+                if (k.czyWlasciciel(p.getUniqueId())) { lore.add("&eQ: &7awansuj &8| &eF: &7degraduj"); }
                 if (can(k, p.getUniqueId(), Perm.WYRZUCANIE)) lore.add("&cShift+PPM: &7wyrzuć z klanu");
             }
             sm.lore(lore.stream().map(Plus::c).collect(Collectors.toList()));
@@ -371,8 +587,8 @@ public class Plus extends JavaPlugin implements Listener {
 
     // ================= LOGI =================
     void logi(Player p, Klan k) {
-        if (!(k.czyWlasciciel(p.getUniqueId()) || k.czyZastepca(p.getUniqueId()))) { msg(p, "&cTylko właściciel i zastępca widzą logi."); return; }
-        Inventory inv = nowe(p, T.LOGS, k.tag(), 54, "Logi klanu");
+        if (!(k.czyWlasciciel(p.getUniqueId()) || k.czyZastepca(p.getUniqueId()))) { msg(p, "&cTylko lider i zastępca widzą logi."); return; }
+        Inventory inv = nowe(T.LOGS, k.tag(), 54, "&dLogi klanu");
         List<String> all = new ArrayList<>(k.logi());
         Collections.reverse(all);
         for (int i = 0; i < Math.min(28, all.size()); i++)
@@ -382,10 +598,10 @@ public class Plus extends JavaPlugin implements Listener {
         p.openInventory(inv);
     }
 
-    // ================= REKRUTACJA (zarzadzanie) =================
+    // ================= REKRUTACJA =================
     void recr(Player p, Klan k) {
         if (!can(k, p.getUniqueId(), Perm.REKRUTACJA)) { msg(p, "&cBrak uprawnień do zarządzania rekrutacją."); return; }
-        Inventory inv = nowe(p, T.RECR, k.tag(), 27, "Rekrutacja klanu");
+        Inventory inv = nowe(T.RECR, k.tag(), 27, "&6Rekrutacja klanu");
         boolean open = k.rekrutacjaOtwarta();
         long w = d.getLong(p(k, "recrExpire"), 0);
         inv.setItem(11, item(open ? Material.LIME_DYE : Material.RED_DYE, "&6&l" + sc("Status rekrutacji"),
@@ -404,7 +620,7 @@ public class Plus extends JavaPlugin implements Listener {
 
     void listaRekrutacji(Player p) {
         if (kl(p) != null) { msg(p, "&cJesteś już w klanie."); return; }
-        Inventory inv = nowe(p, T.RECRLIST, "", 54, "Otwarte rekrutacje");
+        Inventory inv = nowe(T.RECRLIST, "", 54, "&6Otwarte rekrutacje");
         H h = (H) inv.getHolder();
         int i = 0;
         for (Klan k : m().wszystkie()) {
@@ -438,7 +654,7 @@ public class Plus extends JavaPlugin implements Listener {
     int prog(Klan k, String u) { return d.getInt(p(k, "m.prog." + u), 0); }
 
     void prestiz(Player p, Klan k) {
-        Inventory inv = nowe(p, T.PRESTIGE, k.tag(), 45, "Prestiż klanu");
+        Inventory inv = nowe(T.PRESTIGE, k.tag(), 45, "&6Prestiż klanu");
         int lvl = level(k), e = exp(k), nd = need(lvl), max = getConfig().getInt("prestiz.max", 75);
         inv.setItem(21, item(Material.EXPERIENCE_BOTTLE, "&6&l" + sc("Prestiż klanu"),
                 "&8✕ &7Aktualny prestiż: &e" + lvl + "★&7/&e" + max + "★",
@@ -452,7 +668,6 @@ public class Plus extends JavaPlugin implements Listener {
                 "&8➥ &7Wyższy poziom prestiżu = lepsze bonusy"));
         inv.setItem(22, item(Material.LIME_DYE, "&a&l" + sc("Bonusy klanowe"),
                 "&8✕ &7Posiadasz: &6" + coins(p.getUniqueId()) + " ⛁", "", "&aKliknij &f🖱 &aaby zarządzać bonusami!"));
-        // misja
         Misja ms = misja();
         List<String> part = partList(k);
         int n = part.size(), done = 0, sum = 0;
@@ -484,7 +699,7 @@ public class Plus extends JavaPlugin implements Listener {
 
     void startMisja() {
         Misja[] all = Misja.values();
-        set("mission.type", all[new Random().nextInt(all.length)].name());
+        set("mission.type", all[rnd.nextInt(all.length)].name());
         ZonedDateTime now = ZonedDateTime.now(zone);
         ZonedDateTime next = now.toLocalDate().atTime(0, 1).atZone(zone);
         if (!next.isAfter(now)) next = next.plusDays(1);
@@ -505,8 +720,7 @@ public class Plus extends JavaPlugin implements Listener {
             int done = 0;
             for (String u : part) if (prog(k, u) >= ms.cel) {
                 done++;
-                UUID id = UUID.fromString(u);
-                set("players." + u + ".coins", coins(id) + 1);
+                set("players." + u + ".coins", coins(UUID.fromString(u)) + 1);
             }
             int pct = done * 100 / part.size(), reward = 0;
             if (ns != null) for (String key : ns.getKeys(false)) if (pct >= parse(key)) reward = Math.max(reward, ns.getInt(key));
@@ -532,9 +746,22 @@ public class Plus extends JavaPlugin implements Listener {
         Player v = e.getEntity(), kil = v.getKiller();
         if (kil == null || kil.equals(v)) return;
         Klan a = kl(kil), b = kl(v);
+        if (a != null && a != b) {
+            // bonus: drop smoczych odlamkow po zabojstwie
+            double mult = bonusVal(a, "smoki");
+            if (mult > 1) for (ItemStack dr : e.getDrops()) {
+                if (dr != null && shardId().equals(ev.items().idOf(dr))) dr.setAmount(Math.min(64, losuj(dr.getAmount() * mult)));
+            }
+        }
         if (a != null && a == b) return;
         if (!zabici.computeIfAbsent(kil.getUniqueId(), x -> new HashSet<>()).add(v.getUniqueId())) return;
         postep(kil, Misja.ZABIJAJ_GRACZY, 1);
+    }
+
+    int losuj(double v) {
+        int n = (int) v;
+        if (rnd.nextDouble() < v - n) n++;
+        return Math.max(1, n);
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -548,55 +775,126 @@ public class Plus extends JavaPlugin implements Listener {
         if (n.endsWith("_ORE") || n.equals("ANCIENT_DEBRIS")) postep(e.getPlayer(), Misja.WYKOPUJ_RUDY, 1);
     }
 
+    // ================= PVP W KLANIE =================
+    @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGH)
+    public void onPvp(EntityDamageByEntityEvent e) {
+        if (!(e.getEntity() instanceof Player v)) return;
+        Player att = null;
+        if (e.getDamager() instanceof Player pl) att = pl;
+        else if (e.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Player pl2) att = pl2;
+        if (att == null || att.equals(v)) return;
+        Klan a = kl(att);
+        if (a != null && a == kl(v) && !pvpWlaczone(a)) e.setCancelled(true);
+    }
+
     // ================= BONUSY =================
+    int bonusIdx(Klan k, Bonus b) {
+        int lvl = level(k), idx = -1;
+        for (int i = 0; i < b.lv().length; i++) if (b.lv()[i] <= lvl) idx = i;
+        return idx;
+    }
+
+    boolean bonusAktywny(Klan k, Bonus b) { return d.getLong(p(k, "bonus." + b.id()), 0) > System.currentTimeMillis(); }
+
+    // wartosc bonusu dla klanu (0 gdy nieaktywny / za niski prestiz). Do uzycia tez przez inne pluginy.
+    public double bonusVal(Klan k, String id) {
+        if (k == null) return 0;
+        for (Bonus b : BONUSY) if (b.id().equals(id) && bonusAktywny(k, b)) {
+            int i = bonusIdx(k, b);
+            return i < 0 ? 0 : b.val()[i];
+        }
+        return 0;
+    }
+
     void bonusy(Player p, Klan k) {
-        Inventory inv = nowe(p, T.BONUS, k.tag(), 27, "Bonusy klanowe");
-        int[] slots = {11, 13, 15};
+        Inventory inv = nowe(T.BONUS, k.tag(), 45, "&6Bonusy klanowe");
+        int lvl = level(k);
+        inv.setItem(13, item(Material.NETHER_STAR, "&6&l" + sc("Prestiż klanu"),
+                "&8✕ &7Aktualny prestiż: &e" + lvl + "★", "&8✕ &7Posiadasz: &6" + coins(p.getUniqueId()) + " ⛁"));
         long now = System.currentTimeMillis();
         for (int i = 0; i < BONUSY.size(); i++) {
             Bonus b = BONUSY.get(i);
             long until = d.getLong(p(k, "bonus." + b.id()), 0);
-            boolean on = until > now;
-            inv.setItem(slots[i], item(b.mat(), "&a&l" + sc(b.nazwa()),
-                    "&8✕ &7Koszt: &6" + b.koszt() + " ⛁ &8(&7masz &6" + coins(p.getUniqueId()) + "&8)",
-                    "&8✕ &7Czas: &f" + b.godzin() + "h dla całego klanu",
-                    "&8✕ &7Status: " + (on ? "&aaktywny &7(jeszcze " + dur(until - now) + ")" : "&cnieaktywny"), "",
-                    "&aKliknij, aby kupić" + (on ? " &7(przedłuży o " + b.godzin() + "h)" : "")));
+            List<String> lore = new ArrayList<>();
+            lore.add("&8✕ &7Status: " + (until > now ? "&aAktywny &7(jeszcze " + dur(until - now) + ")" : "&cNieaktywny"));
+            lore.add("");
+            if (b.perk()) { lore.add("&7Wzmacnia bonusy posiadanych perków"); lore.add("&7z kategorii wymienionych poniżej."); lore.add(""); }
+            lore.add("&8✕ &7Poziomy bonusu:");
+            for (int j = 0; j < b.lv().length; j++)
+                lore.add("&8– " + (lvl >= b.lv()[j] ? "&aOd " : "&cOd ") + b.lv()[j] + "&6★ &8– " + b.disp()[j]);
+            lore.add("");
+            lore.add("&8✕ &7Prestiż klanu: &e" + lvl + "★");
+            lore.add("&8✕ &7Posiadasz: &e" + coins(p.getUniqueId()) + " ⛁");
+            lore.add("&8✕ &7Cena: &e" + b.cost() + " ⛁ &7(czas trwania " + b.hours() + "h)");
+            lore.add("");
+            lore.add("&aKliknij &f🖱 &aaby zakupić bonus!");
+            inv.setItem(BONUS_SLOTS[i], item(b.mat(), sc(b.name()), lore.toArray(new String[0])));
         }
-        inv.setItem(22, item(Material.BARRIER, "&c&l" + sc("Powrót")));
+        inv.setItem(40, item(Material.BARRIER, "&c&l" + sc("Powrót")));
         p.openInventory(inv);
     }
 
-    void efekty() {
-        long now = System.currentTimeMillis();
-        for (Klan k : m().wszystkie()) {
-            for (Bonus b : BONUSY) {
-                if (d.getLong(p(k, "bonus." + b.id()), 0) <= now) continue;
-                @SuppressWarnings("deprecation")
-                PotionEffectType t = PotionEffectType.getByKey(NamespacedKey.minecraft(b.efekt()));
-                if (t == null) continue;
-                for (UUID u : k.czlonkowie()) {
-                    Player pl = Bukkit.getPlayer(u);
-                    if (pl != null) pl.addPotionEffect(new PotionEffect(t, 220, b.amp(), true, false, true));
-                }
-            }
+    @EventHandler(ignoreCancelled = true)
+    public void onDropBonus(BlockDropItemEvent e) {
+        String n = e.getBlockState().getType().name();
+        if (!(n.endsWith("_ORE") || n.equals("ANCIENT_DEBRIS"))) return;
+        double mult = bonusVal(kl(e.getPlayer()), "dropu");
+        if (mult <= 1) return;
+        for (Item it : e.getItems()) {
+            ItemStack st = it.getItemStack();
+            st.setAmount(Math.min(64, losuj(st.getAmount() * mult)));
+            it.setItemStack(st);
         }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onEat(PlayerItemConsumeEvent e) {
+        ItemStack st = e.getItem();
+        if (st.getType() != Material.GOLDEN_APPLE || ev.items().idOf(st) != null) return;
+        double chance = bonusVal(kl(e.getPlayer()), "kokos");
+        if (chance <= 0 || rnd.nextDouble() * 100 >= chance) return;
+        Player pl = e.getPlayer();
+        pl.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 20 * 20, 1));
+        pl.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 120 * 20, 4));
+        pl.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 10 * 20, 1));
+        pl.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 300 * 20, 0));
+        pl.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 300 * 20, 0));
+        raw(pl, "&d&lBonus klanowy! &7Otrzymujesz efekty kokosa.");
     }
 
     // ================= UPRAWNIENIA =================
     void perms(Player p, Klan k) {
-        if (!k.czyWlasciciel(p.getUniqueId())) { msg(p, "&cTylko właściciel może zarządzać uprawnieniami."); return; }
-        Inventory inv = nowe(p, T.PERMS, k.tag(), 45, "Uprawnienia");
+        if (!k.czyWlasciciel(p.getUniqueId())) { msg(p, "&cTylko lider może zarządzać uprawnieniami."); return; }
+        Inventory inv = nowe(T.PERMS, k.tag(), 54, "&bZarządzanie uprawnieniami");
+        H h = (H) inv.getHolder();
         Perm[] ps = Perm.values();
         for (int i = 0; i < ps.length; i++) {
             Perm pm = ps[i];
-            inv.setItem(10 + i, item(pm.ikona, "&e&l" + sc(pm.nazwa), "&7Zastępca w rzędzie niżej,", "&7członek jeszcze niżej."));
-            boolean dep = d.getBoolean(p(k, "perms.deputy." + pm.name()), true);
-            boolean mem = d.getBoolean(p(k, "perms.member." + pm.name()), false);
-            inv.setItem(19 + i, item(dep ? Material.LIME_DYE : Material.RED_DYE, "&6Zastępca: " + (dep ? "&aTAK" : "&cNIE"), "&eKliknij, aby zmienić"));
-            inv.setItem(28 + i, item(mem ? Material.LIME_DYE : Material.RED_DYE, "&aCzłonek: " + (mem ? "&aTAK" : "&cNIE"), "&eKliknij, aby zmienić"));
+            List<String> lore = new ArrayList<>();
+            for (R r : R.values())
+                lore.add("&8✕ " + r.kolor + r.nazwa + " &8- " + (ma(k, r, pm) ? "&a✔" : "&c✖"));
+            lore.add("");
+            lore.add("&eKliknij, aby &6zarządzać uprawnieniami tej roli");
+            inv.setItem(PERM_SLOTS[i], item(pm.ikona, "&f" + pm.nazwa, lore.toArray(new String[0])));
+            h.slotTag.put(PERM_SLOTS[i], pm.name());
         }
-        inv.setItem(40, item(Material.BARRIER, "&c&l" + sc("Powrót")));
+        inv.setItem(49, item(Material.BARRIER, "&c&l" + sc("Powrót")));
+        p.openInventory(inv);
+    }
+
+    void permRole(Player p, Klan k, Perm pm) {
+        Inventory inv = nowe(T.PERM1, k.tag(), 27, "&b" + pm.nazwa);
+        H h = (H) inv.getHolder();
+        h.extra = pm.name();
+        R[] rs = {R.ZASTEPCA, R.WETERAN, R.CZLONEK, R.REKRUT};
+        int[] sl = {10, 12, 14, 16};
+        for (int i = 0; i < rs.length; i++) {
+            boolean on = ma(k, rs[i], pm);
+            inv.setItem(sl[i], item(on ? Material.LIME_DYE : Material.RED_DYE, rs[i].kolor + rs[i].nazwa,
+                    "&8✕ &7" + pm.nazwa + ": " + (on ? "&aTAK" : "&cNIE"), "", "&eKliknij, aby zmienić"));
+            h.slotTag.put(sl[i], rs[i].name());
+        }
+        inv.setItem(22, item(Material.BARRIER, "&c&l" + sc("Powrót")));
         p.openInventory(inv);
     }
 
@@ -607,10 +905,10 @@ public class Plus extends JavaPlugin implements Listener {
         if (cur > 0) { msg(p, "&7Twój klan ma już kanał eventowy: &e#" + cur); return; }
         int max = getConfig().getInt("event.kanaly", 10);
         Set<Integer> used = new HashSet<>();
-        for (Klan o : m().wszystkie()) { long c = d.getLong(p(o, "event"), 0); if (c > 0) used.add((int) c); }
+        for (Klan o : m().wszystkie()) { long ch = d.getLong(p(o, "event"), 0); if (ch > 0) used.add((int) ch); }
         List<Integer> free = new ArrayList<>();
         for (int i = 1; i <= max; i++) if (!used.contains(i)) free.add(i);
-        int pick = free.isEmpty() ? 1 + new Random().nextInt(max) : free.get(new Random().nextInt(free.size()));
+        int pick = free.isEmpty() ? 1 + rnd.nextInt(max) : free.get(rnd.nextInt(free.size()));
         set(p(k, "event"), pick);
         m().log(k, p.getName() + " wylosował kanał eventowy #" + pick);
         m().wyslij(k, "&7Klan zapisany na event! Wylosowany kanał: &e#" + pick);
@@ -636,12 +934,12 @@ public class Plus extends JavaPlugin implements Listener {
         switch (h.t) {
             case MAIN -> {
                 switch (s) {
-                    case 10 -> { event(p, k); main(p, k); }
-                    case 12 -> members(p, k);
-                    case 13 -> logi(p, k);
-                    case 14 -> recr(p, k);
-                    case 15 -> prestiz(p, k);
-                    case 16 -> perms(p, k);
+                    case 13 -> { event(p, k); main(p, k); }
+                    case 22 -> members(p, k);
+                    case 24 -> perms(p, k);
+                    case 31 -> logi(p, k);
+                    case 32 -> prestiz(p, k);
+                    case 40 -> recr(p, k);
                     default -> { }
                 }
             }
@@ -654,15 +952,18 @@ public class Plus extends JavaPlugin implements Listener {
                 }
                 UUID u = h.slotUuid.get(s);
                 if (u == null || u.equals(p.getUniqueId()) || k.czyWlasciciel(u)) return;
-                if (ct == ClickType.DROP || ct == ClickType.CONTROL_DROP) {
+                if (ct == ClickType.DROP || ct == ClickType.CONTROL_DROP || ct == ClickType.SWAP_OFFHAND) {
                     if (!k.czyWlasciciel(p.getUniqueId())) return;
-                    if (k.czyZastepca(u)) k.zastepcy().remove(u); else k.zastepcy().add(u);
-                    m().oznacz();
-                    m().log(k, p.getName() + (k.czyZastepca(u) ? " mianował zastępcą " : " odebrał rangę zastępcy ") + Bukkit.getOfflinePlayer(u).getName());
+                    R cur = rola(k, u);
+                    int idx = Arrays.asList(DRABINA).indexOf(cur);
+                    int ni = (ct == ClickType.SWAP_OFFHAND) ? idx - 1 : idx + 1;
+                    if (ni < 0 || ni >= DRABINA.length) return;
+                    setRola(k, u, DRABINA[ni]);
+                    m().log(k, p.getName() + " zmienił rolę " + Bukkit.getOfflinePlayer(u).getName() + " na " + DRABINA[ni].nazwa);
                     members(p, k);
                 } else if (ct == ClickType.SHIFT_RIGHT) {
                     if (!can(k, p.getUniqueId(), Perm.WYRZUCANIE)) { msg(p, "&cBrak uprawnień."); return; }
-                    if (k.czyZastepca(u) && !k.czyWlasciciel(p.getUniqueId())) { msg(p, "&cNie możesz wyrzucić zastępcy."); return; }
+                    if (k.czyZastepca(u) && !k.czyWlasciciel(p.getUniqueId())) { msg(p, "&cTylko lider może wyrzucić zastępcę."); return; }
                     m().wyrzuc(k, u, p.getName());
                     members(p, k);
                 }
@@ -712,39 +1013,44 @@ public class Plus extends JavaPlugin implements Listener {
                 }
             }
             case BONUS -> {
-                if (s == 22) { prestiz(p, k); return; }
-                int idx = s == 11 ? 0 : s == 13 ? 1 : s == 15 ? 2 : -1;
+                if (s == 40) { prestiz(p, k); return; }
+                int idx = -1;
+                for (int i = 0; i < BONUS_SLOTS.length; i++) if (BONUS_SLOTS[i] == s) idx = i;
                 if (idx < 0) return;
                 if (!can(k, p.getUniqueId(), Perm.BONUSY)) { msg(p, "&cBrak uprawnień do kupowania bonusów."); return; }
                 Bonus b = BONUSY.get(idx);
-                int c = coins(p.getUniqueId());
-                if (c < b.koszt()) { msg(p, "&cNie masz wystarczająco monet (&6" + c + "&c/&6" + b.koszt() + "&c)."); return; }
-                set("players." + p.getUniqueId() + ".coins", c - b.koszt());
+                int cn = coins(p.getUniqueId());
+                if (cn < b.cost()) { msg(p, "&cNie masz wystarczająco monet (&6" + cn + "&c/&6" + b.cost() + "&c)."); return; }
+                set("players." + p.getUniqueId() + ".coins", cn - b.cost());
                 long now = System.currentTimeMillis();
-                set(p(k, "bonus." + b.id()), Math.max(now, d.getLong(p(k, "bonus." + b.id()), 0)) + b.godzin() * 3600_000L);
-                m().log(k, p.getName() + " kupił bonus " + b.nazwa());
-                m().wyslij(k, "&a" + p.getName() + " &7aktywował bonus klanowy: &a" + b.nazwa() + " &7(" + b.godzin() + "h).");
+                set(p(k, "bonus." + b.id()), Math.max(now, d.getLong(p(k, "bonus." + b.id()), 0)) + b.hours() * 3600_000L);
+                String plain = LS.serialize(c(b.name())).replaceAll("&.", "");
+                m().log(k, p.getName() + " kupił bonus " + plain);
+                m().wyslij(k, "&a" + p.getName() + " &7aktywował bonus klanowy: " + b.name().replace("&l", "") + " &7(" + b.hours() + "h).");
                 bonusy(p, k);
             }
             case PERMS -> {
                 if (!k.czyWlasciciel(p.getUniqueId())) { p.closeInventory(); return; }
-                if (s == 40) { main(p, k); return; }
-                Perm[] ps = Perm.values();
-                if (s >= 19 && s < 19 + ps.length) {
-                    String path = p(k, "perms.deputy." + ps[s - 19].name());
-                    set(path, !d.getBoolean(path, true));
-                } else if (s >= 28 && s < 28 + ps.length) {
-                    String path = p(k, "perms.member." + ps[s - 28].name());
-                    set(path, !d.getBoolean(path, false));
-                } else return;
-                perms(p, k);
+                if (s == 49) { main(p, k); return; }
+                String pn = h.slotTag.get(s);
+                if (pn != null) permRole(p, k, Perm.valueOf(pn));
+            }
+            case PERM1 -> {
+                if (!k.czyWlasciciel(p.getUniqueId())) { p.closeInventory(); return; }
+                if (s == 22) { perms(p, k); return; }
+                String rn = h.slotTag.get(s);
+                if (rn == null || h.extra == null) return;
+                R r = R.valueOf(rn);
+                Perm pm = Perm.valueOf(h.extra);
+                set(p(k, "perms." + r.name() + "." + pm.name()), !ma(k, r, pm));
+                permRole(p, k, pm);
             }
         }
     }
 
     // ================= /klanplus =================
     @Override
-    public boolean onCommand(CommandSender s, Command c, String l, String[] a) {
+    public boolean onCommand(CommandSender s, Command cmd, String l, String[] a) {
         if (!s.hasPermission("firestarklanyplus.admin")) { s.sendMessage("Brak uprawnień."); return true; }
         if (a.length >= 1 && a[0].equalsIgnoreCase("reload")) { reloadConfig(); zone = ZoneId.of(getConfig().getString("strefa-czasowa", "Europe/Warsaw")); s.sendMessage("Przeładowano."); return true; }
         if (a.length >= 2 && a[0].equalsIgnoreCase("resetevent")) {
