@@ -41,6 +41,10 @@ import pl.firestar.klany.Klan;
 import pl.firestar.klany.KlanManager;
 import pl.firestar.klany.Text;
 
+import net.kyori.adventure.text.format.TextColor;
+import net.kyori.adventure.title.Title;
+import org.bukkit.scheduler.BukkitRunnable;
+import java.time.Duration;
 import java.io.File;
 import java.io.IOException;
 import java.time.Instant;
@@ -773,6 +777,49 @@ public class Plus extends JavaPlugin implements Listener {
     public void onOre(BlockBreakEvent e) {
         String n = e.getBlock().getType().name();
         if (n.endsWith("_ORE") || n.equals("ANCIENT_DEBRIS")) postep(e.getPlayer(), Misja.WYKOPUJ_RUDY, 1);
+    }
+
+    // ================= TYTUL "ZABOJSTWO" =================
+    static final String[] GRAD = {"#F50000", "#F81E0E", "#FA3C1C", "#FD5A29", "#FF7837", "#FF5A29", "#FF3C1C", "#FF1E0E", "#FF0000"};
+    static final String SLOWO = "\u1d22\u1d00\u0299\u1d0f\u1d0a\ua731\u1d1b\u1d21\u1d0f"; // ᴢᴀʙᴏᴊꜱᴛᴡᴏ
+    final Map<UUID, Integer> przed = new HashMap<>();
+
+    // przed obsluga rankingu w FirestarKlany zapamietujemy punkty zabojcy
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onDeathPre(PlayerDeathEvent e) {
+        Player kil = e.getEntity().getKiller();
+        if (kil != null) przed.put(kil.getUniqueId(), fk.ranking().punkty(kil.getUniqueId()));
+    }
+
+    // po obsludze rankingu liczymy ile punktow wpadlo i pokazujemy tytul
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onDeathPost(PlayerDeathEvent e) {
+        Player v = e.getEntity(), kil = v.getKiller();
+        if (kil == null) return;
+        Integer before = przed.remove(kil.getUniqueId());
+        if (kil.equals(v) || !getConfig().getBoolean("zabojstwo-tytul", true)) return;
+        int now = fk.ranking().punkty(kil.getUniqueId());
+        tytulZabojstwo(kil, before == null ? 0 : now - before, now);
+    }
+
+    void tytulZabojstwo(Player p, int gain, int now) {
+        Component sub = c("&a" + (gain >= 0 ? "+" : "") + gain + " pkt &8| &7obecnie: &f" + now + " pkt");
+        new BukkitRunnable() {
+            int i = 0;
+            @Override
+            public void run() {
+                if (!p.isOnline()) { cancel(); return; }
+                i++;
+                Component t = Component.empty();
+                for (int j = 0; j < i; j++)
+                    t = t.append(Component.text(String.valueOf(SLOWO.charAt(j)), TextColor.fromHexString(GRAD[j]), TextDecoration.BOLD));
+                boolean last = i >= SLOWO.length();
+                p.showTitle(Title.title(t, sub, Title.Times.times(Duration.ZERO,
+                        Duration.ofMillis(last ? 2500 : 400), Duration.ofMillis(last ? 500 : 0))));
+                p.playSound(p.getLocation(), last ? Sound.ENTITY_PLAYER_LEVELUP : Sound.UI_BUTTON_CLICK, 0.6f, last ? 1.2f : 1.6f);
+                if (last) cancel();
+            }
+        }.runTaskTimer(Plus.this, 1L, 2L);
     }
 
     // ================= PVP W KLANIE =================
